@@ -11,8 +11,8 @@ VIEWPORTS = [
 ]
 
 
-@pytest.mark.parametrize("device,width,height", VIEWPORTS)
-def test_responsive_layout_no_horizontal_overflow(page: Page, device: str, width: int, height: int):
+@pytest.mark.parametrize("viewport_name,width,height", [...])
+def test_responsive_layout_no_horizontal_overflow(page: Page, viewport_name: str, width: int, height: int):
     """Desktop / Tablet / Mobile 뷰포트에서 가로 스크롤 깨짐(오버플로우)이 없는지 검증합니다."""
     page.set_viewport_size({"width": width, "height": height})
     page.goto(BASE_URL, wait_until="networkidle")
