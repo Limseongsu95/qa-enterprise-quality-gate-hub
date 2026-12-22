@@ -6,9 +6,12 @@ import os
 import sqlite3
 import time
 import uuid
+from pathlib import Path
 from typing import Optional
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, status
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from app.database import get_db, init_db
@@ -20,11 +23,24 @@ app = FastAPI(
 )
 
 SECRET_KEY = os.getenv("JWT_SECRET", "enterprise-qa-secret-key-2026")
+STATIC_DIR = Path(__file__).resolve().parent / "static"
+INDEX_FILE = STATIC_DIR / "index.html"
+
+if STATIC_DIR.is_dir():
+    app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
 
 @app.on_event("startup")
 def on_startup():
     init_db()
+
+
+# --- Frontend Entry ---
+@app.get("/", include_in_schema=False)
+def serve_index():
+    if not INDEX_FILE.is_file():
+        raise HTTPException(status_code=404, detail=f"Frontend not found: {INDEX_FILE}")
+    return FileResponse(INDEX_FILE, media_type="text/html; charset=utf-8")
 
 
 # --- Simple HMAC Token Utility (Dependency-free JWT-like token) ---
