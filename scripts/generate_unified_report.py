@@ -137,6 +137,9 @@ def main():
     else:
         print(md)
 
+    if summary["overall_status"] != "PASS":
+        sys.exit(1)
+
 
 if __name__ == "__main__":
     main()
