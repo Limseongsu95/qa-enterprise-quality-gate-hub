@@ -1,0 +1,146 @@
+name: Enterprise Quality Gate Pipeline
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  stage-1-bootstrap:
+    name: "1. Build & Bootstrap"
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Verify Python syntax
+        run: python -m compileall app scripts tests performance
+
+  api-contract:
+    name: "2A. API Contract & Auth"
+    needs: stage-1-bootstrap
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install -r requirements.txt
+      - name: Start server & run API contract tests
+        run: |
+          uvicorn app.main:app --host 127.0.0.1 --port 8000 &
+          SERVER_PID=$!
+          for i in $(seq 1 30); do curl -sf http://127.0.0.1:8000/api/health && break || sleep 1; done
+          mkdir -p artifacts
+          pytest -v tests/test_api_contract.py --junitxml=artifacts/junit-api.xml
+          kill $SERVER_PID || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: report-api
+          path: artifacts/junit-api.xml
+
+  security-dast:
+    name: "2B. Security DAST Scan"
+    needs: stage-1-bootstrap
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install -r requirements.txt
+      - name: Start server & run DAST security scan
+        run: |
+          uvicorn app.main:app --host 127.0.0.1 --port 8000 &
+          SERVER_PID=$!
+          for i in $(seq 1 30); do curl -sf http://127.0.0.1:8000/api/health && break || sleep 1; done
+          mkdir -p artifacts
+          pytest -v tests/test_security_scan.py --junitxml=artifacts/junit-security.xml
+          kill $SERVER_PID || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: report-security
+          path: artifacts/junit-security.xml
+
+  ui-visual-a11y:
+    name: "2C. Visual, a11y & E2E"
+    needs: stage-1-bootstrap
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: |
+          pip install -r requirements.txt
+          playwright install --with-deps chromium
+      - name: Start server & run Visual, a11y, Responsive E2E
+        run: |
+          uvicorn app.main:app --host 127.0.0.1 --port 8000 &
+          SERVER_PID=$!
+          for i in $(seq 1 30); do curl -sf http://127.0.0.1:8000/api/health && break || sleep 1; done
+          mkdir -p artifacts
+          pytest -v tests/test_visual_regression.py --junitxml=artifacts/junit-visual.xml || true
+          pytest -v tests/test_accessibility.py || true
+          pytest -v tests/test_responsive_e2e.py --junitxml=artifacts/junit-e2e.xml || true
+          kill $SERVER_PID || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: report-ui
+          path: artifacts/
+
+  perf-and-sql-dq:
+    name: "2D. Locust SLA & SQL DQ"
+    needs: stage-1-bootstrap
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install -r requirements.txt
+      - name: Start server, run Locust & SQL DQ audit
+        run: |
+          uvicorn app.main:app --host 127.0.0.1 --port 8000 &
+          SERVER_PID=$!
+          for i in $(seq 1 30); do curl -sf http://127.0.0.1:8000/api/health && break || sleep 1; done
+          mkdir -p artifacts
+          locust -f performance/locustfile.py --headless --host=http://127.0.0.1:8000 || true
+          python scripts/sql_dq_audit.py || true
+          kill $SERVER_PID || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: report-perf-dq
+          path: artifacts/
+
+  stage-3-release-gate:
+    name: "3. Release Quality Gate & Dashboard"
+    needs: [ api-contract, security-dast, ui-visual-a11y, perf-and-sql-dq ]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Download all artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+      - name: Generate Unified HTML Dashboard & Job Summary
+        run: |
+          python scripts/generate_unified_report.py
+          python scripts/notify_formatter.py
+      - name: Upload Final Unified Quality Gate Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: quality-gate-all-artifacts
+          path: artifacts/
