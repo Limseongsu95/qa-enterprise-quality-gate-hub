@@ -1,0 +1,8 @@
+fastapi
+uvicorn
+pydantic
+requests
+pytest
+pytest-playwright
+Pillow
+locust
