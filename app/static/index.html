@@ -1,0 +1,274 @@
+<!DOCTYPE html>
+<html lang="ko" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Enterprise Quality Gate Hub</title>
+  <style>
+    :root {
+      --bg: #f4f6f9;
+      --surface: #ffffff;
+      --text: #111827;
+      --muted: #4b5563;
+      --border: #e5e7eb;
+      --primary: #1d4ed8;
+      --primary-hover: #1e40af;
+      --success-bg: #dcfce7;
+      --success-text: #166534;
+      --error-bg: #fee2e2;
+      --error-text: #991b1b;
+    }
+    [data-theme="dark"] {
+      --bg: #0f172a;
+      --surface: #1e293b;
+      --text: #f8fafc;
+      --muted: #cbd5e1;
+      --border: #334155;
+      --primary: #3b82f6;
+      --primary-hover: #2563eb;
+      --success-bg: #14532d;
+      --success-text: #bbf7d0;
+      --error-bg: #7f1d1d;
+      --error-text: #fecaca;
+    }
+    * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+    body { margin: 0; background: var(--bg); color: var(--text); line-height: 1.5; }
+    header {
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+      padding: 14px 24px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 12px;
+    }
+    header h1 { margin: 0; font-size: 1.25rem; }
+    nav { display: flex; align-items: center; gap: 10px; }
+    .container {
+      max-width: 1180px;
+      margin: 24px auto;
+      padding: 0 20px;
+      display: grid;
+      grid-template-columns: 2fr 1fr;
+      gap: 20px;
+    }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 20px;
+    }
+    .product-grid {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 14px;
+    }
+    .product-card {
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .product-card h3 { margin: 0; font-size: 1rem; }
+    .price { font-weight: 700; color: var(--primary); font-size: 1.05rem; }
+    .meta { font-size: 0.85rem; color: var(--muted); }
+    button {
+      background: var(--primary);
+      color: #fff;
+      border: none;
+      border-radius: 6px;
+      padding: 9px 14px;
+      cursor: pointer;
+      font-weight: 600;
+    }
+    button:hover { background: var(--primary-hover); }
+    button:disabled { opacity: 0.55; cursor: not-allowed; }
+    button.outline {
+      background: transparent;
+      color: var(--text);
+      border: 1px solid var(--border);
+    }
+    input, select {
+      width: 100%;
+      padding: 9px 10px;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      background: var(--surface);
+      color: var(--text);
+      margin-top: 4px;
+      margin-bottom: 12px;
+    }
+    label { font-size: 0.9rem; font-weight: 600; }
+    .banner {
+      padding: 12px 14px;
+      border-radius: 8px;
+      margin-bottom: 14px;
+      font-weight: 600;
+      display: none;
+    }
+    .banner.success { background: var(--success-bg); color: var(--success-text); }
+    .banner.error { background: var(--error-bg); color: var(--error-text); }
+    @media (max-width: 900px) {
+      .container { grid-template-columns: 1fr; }
+    }
+    @media (max-width: 560px) {
+      .product-grid { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Enterprise Quality Gate Hub</h1>
+    <nav aria-label="전역 제어 메뉴">
+      <span id="auth-status" data-testid="auth-status" class="meta">비로그인 상태</span>
+      <button type="button" class="outline" id="theme-toggle" data-testid="theme-toggle" aria-label="다크모드 전환">
+        다크모드
+      </button>
+    </nav>
+  </header>
+
+  <main class="container">
+    <section class="card" aria-labelledby="catalog-heading">
+      <div id="status-banner" class="banner" role="status" aria-live="polite" data-testid="status-banner"></div>
+      <div style="display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap; margin-bottom:14px;">
+        <h2 id="catalog-heading" style="margin:0;">상품 카탈로그</h2>
+        <div style="display:flex; gap:8px; align-items:center;">
+          <label for="category-filter" style="margin:0; white-space:nowrap;">카테고리</label>
+          <select id="category-filter" data-testid="category-filter" style="margin:0; width:auto;">
+            <option value="">전체</option>
+            <option value="Gear">Gear</option>
+            <option value="Display">Display</option>
+            <option value="Accessory">Accessory</option>
+            <option value="Audio">Audio</option>
+          </select>
+        </div>
+      </div>
+      <div id="product-grid" class="product-grid" data-testid="product-grid"></div>
+    </section>
+
+    <aside class="card" aria-labelledby="auth-heading">
+      <h2 id="auth-heading" style="margin-top:0;">로그인 및 주문</h2>
+      <form id="login-form" data-testid="login-form">
+        <label for="login-email">이메일</label>
+        <input id="login-email" data-testid="login-email" type="email" value="qa@qualitygate.io" required />
+        <label for="login-password">비밀번호</label>
+        <input id="login-password" data-testid="login-password" type="password" value="qa1234" required />
+        <button type="submit" id="login-btn" data-testid="login-btn" style="width:100%;">로그인</button>
+      </form>
+
+      <hr style="border:none; border-top:1px solid var(--border); margin:18px 0;" />
+
+      <div>
+        <h3 style="margin-top:0;">선택 상품 주문</h3>
+        <p id="selected-product-label" class="meta" data-testid="selected-product-label">선택된 상품 없음</p>
+        <label for="order-qty">수량</label>
+        <input id="order-qty" data-testid="order-qty" type="number" min="1" max="10" value="1" />
+        <button type="button" id="order-btn" data-testid="order-btn" style="width:100%;" disabled>주문하기</button>
+      </div>
+    </aside>
+  </main>
+
+  <script>
+    let accessToken = null;
+    let selectedProduct = null;
+
+    const banner = document.getElementById("status-banner");
+    const themeBtn = document.getElementById("theme-toggle");
+
+    function showBanner(type, message) {
+      banner.className = `banner ${type}`;
+      banner.textContent = message;
+      banner.style.display = "block";
+    }
+
+    themeBtn.addEventListener("click", () => {
+      const root = document.documentElement;
+      const isDark = root.getAttribute("data-theme") === "dark";
+      root.setAttribute("data-theme", isDark ? "light" : "dark");
+      themeBtn.textContent = isDark ? "다크모드" : "라이트모드";
+    });
+
+    async function fetchProducts(category = "") {
+      const url = category ? `/api/products?category=${encodeURIComponent(category)}` : "/api/products";
+      const res = await fetch(url);
+      if (!res.ok) {
+        showBanner("error", `상품 조회 실패 (HTTP ${res.status})`);
+        return;
+      }
+      const data = await res.json();
+      const grid = document.getElementById("product-grid");
+      grid.innerHTML = "";
+      data.items.forEach(p => {
+        const card = document.createElement("article");
+        card.className = "product-card";
+        card.setAttribute("data-testid", `product-card-${p.id}`);
+        card.innerHTML = `
+          <div>
+            <h3>${p.name}</h3>
+            <div class="meta">${p.category} · 재고 ${p.stock}개</div>
+            <div class="price">${p.price.toLocaleString("ko-KR")}원</div>
+          </div>
+          <button type="button" data-testid="select-product-${p.id}">선택하기</button>
+        `;
+        card.querySelector("button").addEventListener("click", () => {
+          selectedProduct = p;
+          document.getElementById("selected-product-label").textContent =
+            `${p.name} (${p.price.toLocaleString("ko-KR")}원)`;
+          document.getElementById("order-btn").disabled = !accessToken;
+        });
+        grid.appendChild(card);
+      });
+    }
+
+    document.getElementById("category-filter").addEventListener("change", (e) => {
+      fetchProducts(e.target.value);
+    });
+
+    document.getElementById("login-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const email = document.getElementById("login-email").value.trim();
+      const password = document.getElementById("login-password").value;
+      const res = await fetch("/api/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email, password }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        showBanner("error", data.detail || "로그인 실패");
+        return;
+      }
+      accessToken = data.access_token;
+      document.getElementById("auth-status").textContent = `${data.user.name} (${data.user.role})`;
+      document.getElementById("order-btn").disabled = !selectedProduct;
+      showBanner("success", `로그인 성공! 환영합니다, ${data.user.name}님.`);
+    });
+
+    document.getElementById("order-btn").addEventListener("click", async () => {
+      if (!accessToken || !selectedProduct) return;
+      const quantity = Number(document.getElementById("order-qty").value || 1);
+      const res = await fetch("/api/orders", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "Authorization": `Bearer ${accessToken}`,
+        },
+        body: JSON.stringify({ product_id: selectedProduct.id, quantity, payment_method: "CARD" }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        showBanner("error", data.detail || "주문 처리 중 오류 발생");
+        return;
+      }
+      showBanner("success", `주문 완료! 주문번호: ${data.order_no} (${data.total_amount.toLocaleString("ko-KR")}원)`);
+      fetchProducts(document.getElementById("category-filter").value);
+    });
+
+    fetchProducts();
+  </script>
+</body>
+</html>
