@@ -4,7 +4,7 @@
 
 **FastAPI + SQLite 커머스/AI RAG 백엔드**를 대상으로 API 계약, 보안(DAST), 시각적 회귀(Pixel Diff), 반응형 E2E, 접근성(WCAG), 성능 SLA(Locust), SQL 데이터 정합성(DQ), **LLM 평가 및 가드레일(Eval & Guardrail)**까지 **8대 품질 게이트**를 병렬 CI/CD DAG로 자동 검증하는 SDET 포트폴리오 프로젝트입니다.
 
-단순 테스트 리포트 생성에 그치지 않고, **임계치 미달 시 배포 차단(`RELEASE BLOCKED`)**, **GitHub PR 자동 코멘트 리포팅**, **Docker Compose 기반 원커맨드 재현 환경**까지 포함합니다.
+단순 테스트 리포트 생성에 그치지 않고, **임계치 미달 시 배포 차단(`RELEASE BLOCKED`)**, **GitHub PR 자동 코멘트 리포팅**, **Docker Compose 기반 원커맨드 재현 환경**, 그리고 **스펙(YAML/IssueOps) 기반 기본 점검 TC 밑바탕 자동 생성기(`tc_generator/`)**까지 포함합니다.
 
 ---
 
@@ -21,7 +21,7 @@ Stage 2의 5개 검증 잡(`2A~2E`)을 **병렬 실행**하여 신규 AI 평가 
                                                                    └─ PR Auto Comment (github-actions[bot])
 ```
 
-* **`paths-ignore` 운영 최적화:** `docs/**`, `README.md`, `*.pdf` 수정 시 불필요한 CI 실행을 방지합니다.
+* **`paths-ignore` 운영 최적화:** `docs/**`, `README.md`, `*.pdf`, `.gitignore`, `specs/**`, `tc_generator/**`, `.github/ISSUE_TEMPLATE/**`, `.github/workflows/generate-tc-baseline.yml` 수정 시 불필요한 품질 게이트 CI 실행을 방지합니다.
 * **결정론적 게이트 차단:** 8개 게이트 중 단 하나라도 `FAIL` 또는 `MISSING`이면 `generate_unified_report.py`가 `exit code 1`을 반환해 릴리스를 차단합니다.
 * **PR 피드백 자동화:** `pull_request` 이벤트에서는 실패 여부와 관계없이(`if: always()`) HTML 마커 기반으로 기존 봇 댓글을 갱신하거나 신규 댓글을 작성해 중복 코멘트를 방지합니다.
 
@@ -98,7 +98,48 @@ Stage 2의 5개 검증 잡(`2A~2E`)을 **병렬 실행**하여 신규 AI 평가 
 
 ---
 
-## 5. Quick Start (Docker / Local)
+## 5. 스펙 기반 TC 밑바탕 자동 생성기 (`tc_generator/`)
+
+앱·게임의 기본 기능 점검 TC 초안과 **복붙용 경계값·예외 테스트 데이터**를 결정론적 규칙 엔진으로 자동 생성하는 Shift-Left 생산성 모듈입니다. 외부 LLM 호출 없이 공개 테스트 설계 표준(EP·BVA·ST·Pairwise·RFC 이메일 길이·UTF-8 바이트 경계)과 범용 프리셋으로 동작합니다.
+
+* **산출물:** `.csv`(Excel/Google Sheets/Jira·TestRail 임포트용 · `utf-8-sig` 및 수식 주입 방어 적용), `.md`(Confluence/GitHub 문서용), `.json`
+* **CI 분리:** `paths-ignore` 설정으로 기존 8대 품질 게이트(`enterprise_quality_gate.yml`) 실행 기록과 독립적으로 동작합니다.
+* **역할 범위:** 반복적인 기본 기능·경계값·공통 입력 보안 초안 생성을 목표로 하며, 도메인 고유 비즈니스 로직·밸런스·UX 판단은 QA 엔지니어가 최종 검토·보완합니다.
+
+### 실행 예시 (IssueOps 봇 자동 생성 결과)
+
+![IssueOps TC Bot Demo](docs/tc_generator_issueops.png)
+
+> [`Issue #5`](https://github.com/Limseongsu95/qa-enterprise-quality-gate-hub/issues/5) (`[TC 요청] 길드명·보상 수령 기본 점검`)에서 요청 폼 제출 시 `github-actions[bot]`이 생성한 댓글 예시입니다. (전체 CSV/MD/JSON은 실행 Artifacts 제공)
+
+### 환경별 사용 가이드 (GitHub 데모 vs 로컬 실무 활용)
+
+#### 1) GitHub UI 실행 (가상 스펙 · 범용 프리셋 전용)
+* **`Actions` → `Generate TC Baseline` → `Run workflow`:** 프리셋(`app_login`, `game_basic`)과 경계값 파라미터를 입력하면 **Job Summary에 TC 마크다운 표가 렌더링**되고 `tc-baseline-outputs` Artifact로 CSV/MD/JSON을 내려받을 수 있습니다.
+* **`Issues` → `New issue` → `TC 밑바탕 생성 요청` (IssueOps):** `tc-request` 라벨이 자동 부착되며, `github-actions[bot]`이 이슈 댓글에 TC 표와 Artifact 링크를 생성합니다.
+* **주의:** Public 저장소 특성상 GitHub에 입력·생성된 내용은 전체 공개되므로 **가상 스펙과 범용 규칙만 사용**하세요.
+
+#### 2) 로컬 CLI 실행 (실무 적용 · 데이터 격리)
+실제 프로젝트 스펙을 다룰 때는 저장소에 커밋하지 않고 **로컬 환경에서 단독 실행**합니다. 외부 API/LLM 호출이 없어 데이터가 외부로 전송되지 않습니다.
+
+```bash
+# 1. 의존성 설치
+pip install pyyaml
+
+# 2. 로컬 전용 스펙 작성 (specs/local_*.yaml은 .gitignore로 커밋 차단)
+cp specs/sample_app_login.yaml specs/local_my_feature.yaml
+
+# 3. 로컬 실행 및 산출물 생성 (tc_output/ 역시 .gitignore 처리)
+python tc_generator/generator.py \
+  --spec specs/local_my_feature.yaml \
+  --output-dir tc_output
+```
+
+* **보안·규정 안내:** 본 저장소에는 특정 기업의 기획서·내부 정책·실제 데이터가 일절 포함되어 있지 않으며, 모든 규칙은 YAML 파라미터로 분리되어 있습니다. 업무 PC나 사내망에서 외부 스크립트를 실행하기 전에는 반드시 소속 조직의 정보보안 및 오픈소스 반입 규정을 확인하세요.
+
+---
+
+## 6. Quick Start (Docker / Local)
 
 ### Docker Compose (권장)
 
@@ -128,7 +169,7 @@ python scripts/generate_unified_report.py
 
 ---
 
-## 6. Key Endpoints
+## 7. Key Endpoints
 
 | Method | Path | Auth | 설명 |
 | :---: | :--- | :---: | :--- |
@@ -143,16 +184,20 @@ python scripts/generate_unified_report.py
 
 ---
 
-## 7. Tech Stack & Repository Structure
+## 8. Tech Stack & Repository Structure
 
 * **Backend / DB:** Python 3.11, FastAPI, Uvicorn, Pydantic, SQLite
-* **Testing / Eval:** pytest, Playwright (`pytest-playwright`), Pillow, Locust, Requests
-* **CI/CD / Infra:** GitHub Actions (3-Stage DAG, PR Comment Bot), Docker, Docker Compose
+* **Testing / Eval / TC Gen:** pytest, Playwright (`pytest-playwright`), Pillow, Locust, Requests, PyYAML
+* **CI/CD / Infra:** GitHub Actions (3-Stage DAG, PR Comment Bot, IssueOps TC Bot), Docker, Docker Compose
 
 ```text
 qa-enterprise-quality-gate-hub/
-├── .github/workflows/
-│   └── enterprise_quality_gate.yml   # 8-Gate 병렬 DAG & PR 자동 코멘트 워크플로우
+├── .github/
+│   ├── ISSUE_TEMPLATE/
+│   │   └── tc-request.yml            # IssueOps TC 요청 폼 템플릿
+│   └── workflows/
+│       ├── enterprise_quality_gate.yml   # 8-Gate 병렬 DAG & PR 자동 코멘트 워크플로우
+│       └── generate-tc-baseline.yml      # 스펙 기반 TC 생성 & IssueOps 봇 워크플로우
 ├── app/
 │   ├── main.py                       # FastAPI 라우트, 인증/RBAC, AI 가드레일 RAG
 │   ├── database.py                   # SQLite 초기화 및 시드 데이터
@@ -160,6 +205,11 @@ qa-enterprise-quality-gate-hub/
 ├── evals/
 │   ├── golden_dataset.jsonl          # 20케이스 골든 평가셋
 │   └── run_llm_eval.py               # 스키마·인젝션·PII·근거·SLA 채점기
+├── specs/
+│   ├── sample_app_login.yaml         # 가상 웹/앱 로그인·입력값 점검 스펙
+│   └── sample_game_feature.yaml      # 가상 게임 로그인·닉네임·보상 수령 스펙
+├── tc_generator/
+│   └── generator.py                  # 결정론적 TC 밑바탕 및 경계값 데이터 생성기
 ├── tests/
 │   ├── test_api_contract.py          # API 계약 & 인증/RBAC
 │   ├── test_security_scan.py         # DAST 보안 점검
@@ -177,6 +227,7 @@ qa-enterprise-quality-gate-hub/
 ├── Dockerfile
 ├── docker-compose.yml
 ├── .dockerignore
+├── .gitignore                        # local_*.yaml, tc_output/ 등 로컬 전용 파일 차단
 ├── requirements.txt
 └── README.md
 ```
