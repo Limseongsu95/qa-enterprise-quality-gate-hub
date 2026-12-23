@@ -1,0 +1,66 @@
+meta:
+  spec_id: "GAME-BASIC-001"
+  title: "샘플 게임 로그인·닉네임·보상 수령 기본 점검"
+  domain: "game_basic"
+  version: "1.0"
+  description: "가상 모바일/PC 게임 기준 범용 기본 기능 점검 스펙 (특정 게임 정책 미포함)"
+
+presets:
+  - "game_login"
+  - "game_reward"
+  - "security_basic"
+
+auth_policy:
+  max_failed_attempts: 5
+  lockout_minutes: 10
+  session_timeout_minutes: 60
+  allow_duplicate_login: false
+  maintenance_mode_supported: true
+
+fields:
+  - name: "player_nickname"
+    label: "캐릭터 닉네임"
+    type: "text"
+    required: true
+    min_length: 2
+    max_length: 10
+    max_utf8_bytes: 20
+    allow_whitespace: false
+    allow_emoji: false
+    allow_special_chars: false
+    forbidden_words:
+      - "gm"
+      - "system"
+
+  - name: "coupon_code"
+    label: "쿠폰 코드"
+    type: "text"
+    required: true
+    min_length: 8
+    max_length: 16
+    max_utf8_bytes: 16
+    allow_whitespace: false
+    allow_emoji: false
+    allow_special_chars: false
+    forbidden_words: []
+
+  - name: "item_claim_qty"
+    label: "보상/아이템 수령 수량"
+    type: "integer"
+    required: true
+    min_value: 1
+    max_value: 999
+    allow_zero: false
+    allow_negative: false
+
+game_checks:
+  double_tap_guard: true
+  reconnect_state_sync: true
+  insufficient_inventory_guard: true
+  insufficient_currency_guard: true
+  maintenance_entry_block: true
+  expired_event_block: true
+
+pairwise_env:
+  platform: ["Android", "iOS", "PC"]
+  network: ["Wi-Fi", "Cellular", "Disconnect-Reconnect"]
