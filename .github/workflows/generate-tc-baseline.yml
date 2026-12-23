@@ -13,6 +13,8 @@ on:
       - 'specs/**'
       - 'tc_generator/**'
       - '.github/workflows/generate-tc-baseline.yml'
+  issues:
+    types: [ opened ]
   workflow_dispatch:
     inputs:
       preset:
@@ -79,6 +81,7 @@ permissions:
 jobs:
   generate-tc:
     name: "Generate Baseline TC (CSV / MD / JSON)"
+    if: github.event_name != 'issues'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -175,3 +178,141 @@ jobs:
         with:
           name: tc-baseline-outputs
           path: artifacts/tc_output/
+
+  issue-tc-bot:
+    name: "IssueOps TC Bot Comment"
+    if: github.event_name == 'issues' && contains(github.event.issue.labels.*.name, 'tc-request')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install PyYAML
+        run: pip install pyyaml
+
+      - name: Parse Issue Form & Run Generator
+        run: |
+          python - <<'PY'
+          import json
+          import os
+          import re
+          import subprocess
+          from pathlib import Path
+
+          event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text(encoding="utf-8"))
+          body = (event.get("issue") or {}).get("body") or ""
+
+          sections = {}
+          current = None
+          buf = []
+          for line in body.splitlines():
+              m = re.match(r"^###\s+(.+?)\s*$", line)
+              if m:
+                  if current is not None:
+                      sections[current] = "\n".join(buf).strip()
+                  current = m.group(1)
+                  buf = []
+              elif current is not None:
+                  buf.append(line)
+          if current is not None:
+              sections[current] = "\n".join(buf).strip()
+
+          def clean(label: str) -> str:
+              val = sections.get(label, "").strip()
+              return "" if val in ("", "_No response_") else val
+
+          errors = []
+
+          preset = clean("기본 프리셋") or "app_login"
+          if preset not in ("app_login", "game_basic"):
+              errors.append(f"`기본 프리셋` 값이 올바르지 않습니다: `{preset}` (`app_login` 또는 `game_basic`)")
+
+          args = [
+              "--preset", preset,
+              "--output-dir", "artifacts/tc_output",
+              "--github-summary", "artifacts/issue_tc_summary.md",
+          ]
+
+          title = clean("결과 제목")[:100]
+          if title:
+              args += ["--title", title]
+
+          text_label = clean("첫 번째 텍스트 필드명")[:40]
+          if text_label:
+              args += ["--text-label", text_label]
+
+          parsed_ints = {}
+          int_specs = [
+              ("최소 글자 수", "--min-len", 1, 10000),
+              ("최대 글자 수", "--max-len", 1, 10000),
+              ("최대 UTF-8 바이트", "--max-utf8-bytes", 1, 10000),
+              ("수량 최대값", "--max-qty", 1, 1000000),
+              ("로그인 연속 실패 잠금 횟수", "--max-failed-attempts", 1, 100),
+          ]
+          for label, flag, lo, hi in int_specs:
+              raw = clean(label).replace(" ", "")
+              if not raw:
+                  continue
+              if not re.fullmatch(r"[1-9][0-9]*", raw):
+                  errors.append(f"`{label}`은(는) {lo}~{hi} 사이의 양의 정수여야 합니다. (입력값: `{raw}`)")
+                  continue
+              num = int(raw)
+              if not (lo <= num <= hi):
+                  errors.append(f"`{label}` 범위({lo}~{hi})를 벗어났습니다. (입력값: `{num}`)")
+                  continue
+              parsed_ints[flag] = num
+              args += [flag, str(num)]
+
+          if "--min-len" in parsed_ints and "--max-len" in parsed_ints:
+              if parsed_ints["--min-len"] > parsed_ints["--max-len"]:
+                  errors.append("`최소 글자 수`는 `최대 글자 수`보다 클 수 없습니다.")
+
+          allow_emoji = clean("이모지 허용 여부")
+          if allow_emoji in ("true", "false"):
+              args += ["--allow-emoji", allow_emoji]
+
+          include_sec = clean("공통 입력 보안(XSS/SQLi 등) TC 포함")
+          if include_sec in ("true", "false"):
+              args += ["--include-security", include_sec]
+
+          Path("artifacts").mkdir(parents=True, exist_ok=True)
+          if errors:
+              msg = "### TC 요청 파라미터 확인 필요\n\n" + "\n".join(f"- {e}" for e in errors) + "\n"
+              Path("artifacts/issue_tc_summary.md").write_text(msg, encoding="utf-8")
+              raise SystemExit(0)
+
+          subprocess.run(["python", "tc_generator/generator.py", *args], check=True)
+          PY
+
+      - name: Upload TC Artifacts (CSV / MD / JSON)
+        if: always() && hashFiles('artifacts/tc_output/*') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: tc-issue-${{ github.event.issue.number }}-outputs
+          path: artifacts/tc_output/
+
+      - name: Comment Generated TC on Issue
+        if: always()
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('fs');
+            const summaryPath = 'artifacts/issue_tc_summary.md';
+            if (!fs.existsSync(summaryPath)) {
+              core.warning('issue_tc_summary.md not found.');
+              return;
+            }
+            const runUrl = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
+            const body = `${fs.readFileSync(summaryPath, 'utf8')}\n---\n전체 **CSV / Markdown / JSON** 파일은 [이 실행의 Artifacts](${runUrl})에서 내려받을 수 있습니다.`;
+            await github.rest.issues.createComment({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: context.issue.number,
+              body,
+            });
