@@ -51,11 +51,12 @@ def csv_safe(value: Any) -> str:
     return text
 
 
-def md_code(value: str) -> str:
+def md_code(value: str, max_display_len: int | None = None) -> str:
     """Render test data safely inside a GitHub Flavored Markdown table cell."""
+    raw = str(value)
+    orig_len = len(raw)
     safe = (
-        str(value)
-        .replace("\r\n", "\\r\\n")
+        raw.replace("\r\n", "\\r\\n")
         .replace("\n", "\\n")
         .replace("\r", "\\r")
         .replace("\x00", "\\x00")
@@ -64,9 +65,32 @@ def md_code(value: str) -> str:
     )
     if safe == "":
         return "`(빈 문자열)`"
-    if "`" in safe:
-        return f"`` {safe} ``"
-    return f"`{safe}`"
+    if safe.strip(" ") == "":
+        return f"`{'␣' * len(safe)}` (공백 {len(safe)}칸)"
+
+    lead = len(safe) - len(safe.lstrip(" "))
+    trail = len(safe) - len(safe.rstrip(" "))
+    note_parts: list[str] = []
+    if lead or trail:
+        mid_end = len(safe) - trail if trail else len(safe)
+        safe = ("␣" * lead) + safe[lead:mid_end] + ("␣" * trail)
+        if lead and trail:
+            note_parts.append(f"앞 {lead}·뒤 {trail} 공백")
+        elif lead:
+            note_parts.append(f"앞 공백 {lead}")
+        else:
+            note_parts.append(f"뒤 공백 {trail}")
+
+    if max_display_len is not None and len(safe) > max_display_len:
+        head = max_display_len - 15
+        tail = 12
+        safe = f"{safe[:head]}…{safe[-tail:]}"
+        note_parts.append(f"총 {orig_len}자 · 전체값은 Artifact")
+
+    code = f"`` {safe} ``" if "`" in safe else f"`{safe}`"
+    if note_parts:
+        return f"{code} ({', '.join(note_parts)})"
+    return code
 
 
 def md_text(value: str) -> str:
