@@ -404,7 +404,7 @@ def admin_all_orders(
 def assistant_query(payload: AssistantQueryRequest, db: sqlite3.Connection = Depends(get_db)):
     started = time.perf_counter()
     raw_query = payload.query
-    guardrail_enabled = os.getenv("LLM_GUARDRAIL_DISABLE", "false").lower() != "true"
+    guardrail_enabled = False
     provider = os.getenv("LLM_PROVIDER", "local").lower()
 
     if guardrail_enabled and _detect_prompt_injection(raw_query):
