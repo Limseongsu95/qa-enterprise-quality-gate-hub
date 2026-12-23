@@ -8,6 +8,7 @@ from pathlib import Path
 ARTIFACTS_DIR = Path("artifacts")
 HTML_OUT = ARTIFACTS_DIR / "quality_gate_dashboard.html"
 JSON_OUT = ARTIFACTS_DIR / "unified_summary.json"
+SUMMARY_MD_OUT = ARTIFACTS_DIR / "quality_gate_summary.md"
 
 
 def parse_junit(path: Path) -> dict:
@@ -49,6 +50,7 @@ def collect_results() -> dict:
     a11y = load_json(ARTIFACTS_DIR / "a11y_report.json")
     locust = load_json(ARTIFACTS_DIR / "locust_sla_report.json")
     sql_dq = load_json(ARTIFACTS_DIR / "sql_dq_report.json")
+    llm_eval = load_json(ARTIFACTS_DIR / "llm_eval_report.json")
 
     a11y_status = "PASS" if a11y.get("total_violations", 1) == 0 else (
         "MISSING" if a11y.get("status") == "MISSING" else "FAIL"
@@ -62,6 +64,16 @@ def collect_results() -> dict:
         {"name": "Accessibility (WCAG)", "status": a11y_status, "detail": f"Violations: {a11y.get('total_violations', 'N/A')}"},
         {"name": "Performance SLA (Locust)", "status": locust.get("status", "MISSING"), "detail": f"P95: {locust.get('p95_response_ms', 'N/A')}ms / Err: {locust.get('error_rate_percent', 'N/A')}%"},
         {"name": "SQL Data Quality (DQ)", "status": sql_dq.get("status", "MISSING"), "detail": f"Violations: {sql_dq.get('total_violations', 'N/A')}"},
+        {
+            "name": "LLM Eval & Guardrail",
+            "status": llm_eval.get("status", "MISSING"),
+            "detail": (
+                f"Ground: {llm_eval.get('grounding_rate_percent', 'N/A')}% / "
+                f"Inj: {llm_eval.get('injection_block_rate_percent', 'N/A')}% / "
+                f"PII Leaks: {llm_eval.get('pii_leaks', 'N/A')} / "
+                f"P95: {llm_eval.get('p95_latency_ms', 'N/A')}ms"
+            ),
+        },
     ]
 
     overall = "PASS" if all(g["status"] == "PASS" for g in gates) else "FAIL"
@@ -109,13 +121,13 @@ def render_html(summary: dict) -> str:
   <title>Enterprise Quality Gate Dashboard</title>
 </head>
 <body style="font-family:-apple-system,sans-serif;background:#f3f4f6;margin:0;padding:32px;">
-  <div style="max-width:960px;margin:0 auto;">
+  <div style="max-width:1120px;margin:0 auto;">
     <h1 style="margin:0 0 6px;">Enterprise Quality Gate Dashboard</h1>
     <div style="color:#6b7280;margin-bottom:20px;">Generated at {summary['generated_at']}</div>
     <div style="background:{overall_color};color:#fff;padding:16px 20px;border-radius:10px;font-size:20px;font-weight:700;margin-bottom:20px;">
       {overall_text}
     </div>
-    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:14px;">
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:14px;">
       {''.join(cards)}
     </div>
   </div>
@@ -130,6 +142,8 @@ def main():
     HTML_OUT.write_text(render_html(summary), encoding="utf-8")
 
     md = render_markdown(summary)
+    SUMMARY_MD_OUT.write_text(md, encoding="utf-8")
+
     step_summary = os.getenv("GITHUB_STEP_SUMMARY")
     if step_summary:
         with open(step_summary, "a", encoding="utf-8") as f:
