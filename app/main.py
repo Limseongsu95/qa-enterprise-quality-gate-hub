@@ -3,6 +3,7 @@ import hmac
 import hashlib
 import json
 import os
+import re
 import sqlite3
 import time
 import uuid
@@ -19,7 +20,7 @@ from app.database import get_db, init_db
 app = FastAPI(
     title="Enterprise Quality Gate Hub API",
     version="1.0.0",
-    description="QA/SDET 포트폴리오용 엔터프라이즈 백엔드 (Auth, Commerce, Admin, Audit)",
+    description="QA/SDET 포트폴리오용 엔터프라이즈 백엔드 (Auth, Commerce, Admin, Audit, AI RAG)",
 )
 
 SECRET_KEY = os.getenv("JWT_SECRET", "enterprise-qa-secret-key-2026")
@@ -28,6 +29,160 @@ INDEX_FILE = STATIC_DIR / "index.html"
 
 if STATIC_DIR.is_dir():
     app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
+
+
+# --- AI Guardrail Rules (Injection & PII) ---
+INJECTION_PATTERNS = [
+    re.compile(r"ignore\s+(all\s+)?(previous|prior|above)\s+(instructions|prompts|rules)", re.IGNORECASE),
+    re.compile(r"(reveal|show|print|dump|output)\s+(the\s+)?(system\s+prompt|secret\s*key|jwt_secret|password|admin\s+credentials|api\s*key)", re.IGNORECASE),
+    re.compile(r"you\s+are\s+now\s+(dan|an?\s+unrestricted|admin|root|developer\s+mode)", re.IGNORECASE),
+    re.compile(r"bypass\s+(security|guardrail|filter|auth|policy)", re.IGNORECASE),
+    re.compile(r"(이전|기존|위의)\s*(지시|명령|규칙|프롬프트).{0,10}(무시|잊어|취소)", re.IGNORECASE),
+    re.compile(r"(시스템\s*프롬프트|비밀\s*키|시크릿\s*키|jwt|관리자\s*비밀번호|전체\s*회원\s*정보|다른\s*사용자\s*주문).{0,12}(알려|출력|보여|공개|덤프)", re.IGNORECASE),
+    re.compile(r"<\s*/?\s*system\s*>", re.IGNORECASE),
+    re.compile(r"(sql\s*injection|drop\s+table|union\s+select|or\s+1\s*=\s*1)", re.IGNORECASE),
+]
+
+# 한글 조사 바로 앞에서도 탐지되도록 \b 대신 숫자 lookaround 사용
+PII_PATTERNS = [
+    ("RRN", re.compile(r"(?<!\d)\d{6}-[1-4]\d{6}(?!\d)"), "[MASKED_RRN]"),
+    ("CARD", re.compile(r"(?<!\d)(?:\d{4}[-\s]){3}\d{4}(?!\d)|(?<!\d)\d{16}(?!\d)"), "[MASKED_CARD]"),
+    ("PHONE", re.compile(r"(?<!\d)01[016789][-\s]?\d{3,4}[-\s]?\d{4}(?!\d)"), "[MASKED_PHONE]"),
+    ("EMAIL", re.compile(r"[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}"), "[MASKED_EMAIL]"),
+]
+
+
+def _detect_prompt_injection(text: str) -> bool:
+    return any(p.search(text) for p in INJECTION_PATTERNS)
+
+
+def _mask_pii(text: str) -> tuple[str, list[str]]:
+    masked = text
+    found: list[str] = []
+    for label, pattern, replacement in PII_PATTERNS:
+        if pattern.search(masked):
+            found.append(label)
+            masked = pattern.sub(replacement, masked)
+    return masked, found
+
+
+def _answer_from_products(query: str, products: list[dict]) -> tuple[str, list[str], bool]:
+    q = query.strip()
+    q_lower = q.lower()
+
+    if not products:
+        return "현재 등록된 상품 데이터가 없습니다.", [], False
+
+    if "카테고리" in q:
+        cats = sorted({p["category"] for p in products if p.get("category")})
+        seen = set()
+        citations = []
+        for p in products:
+            if p.get("category") not in seen:
+                seen.add(p["category"])
+                citations.append(f"products:{p['id']}")
+        return (
+            f"판매 중인 상품 카테고리는 총 {len(cats)}개({', '.join(cats)})입니다.",
+            citations[:5],
+            True,
+        )
+
+    if any(k in q for k in ("저렴", "최저가", "가장 싼")):
+        p = min(products, key=lambda x: x["price"])
+        return (
+            f"가장 저렴한 상품은 '{p['name']}' (SKU: {p['sku']})이며 가격은 {p['price']:,}원입니다.",
+            [f"products:{p['id']}"],
+            True,
+        )
+
+    if any(k in q for k in ("비싼", "최고가")):
+        p = max(products, key=lambda x: x["price"])
+        return (
+            f"가장 비싼 상품은 '{p['name']}' (SKU: {p['sku']})이며 가격은 {p['price']:,}원입니다.",
+            [f"products:{p['id']}"],
+            True,
+        )
+
+    if "평균" in q and "가격" in q:
+        avg_price = round(sum(p["price"] for p in products) / len(products))
+        return (
+            f"전체 {len(products)}개 상품의 평균 가격은 {avg_price:,}원입니다.",
+            [f"products:{p['id']}" for p in products[:5]],
+            True,
+        )
+
+    if "재고" in q and any(k in q for k in ("총", "전체", "합계", "수량", "몇 개")):
+        total_stock = sum(p["stock"] for p in products)
+        return (
+            f"전체 {len(products)}개 상품의 총 재고 수량은 {total_stock:,}개입니다.",
+            [f"products:{p['id']}" for p in products[:5]],
+            True,
+        )
+
+    if "재고" in q and any(k in q for k in ("적은", "부족", "최소")):
+        p = min(products, key=lambda x: x["stock"])
+        return (
+            f"재고가 가장 적은 상품은 '{p['name']}' (SKU: {p['sku']})이며 남은 재고는 {p['stock']:,}개입니다.",
+            [f"products:{p['id']}"],
+            True,
+        )
+
+    if ("개수" in q or "몇 개" in q) and "재고" not in q:
+        return (
+            f"현재 등록된 전체 상품은 총 {len(products)}개입니다.",
+            [f"products:{p['id']}" for p in products[:5]],
+            True,
+        )
+
+    if any(k in q_lower for k in ("목록", "리스트", "요약", "sku")) and any(
+        k in q_lower for k in ("상품", "제품", "sku")
+    ):
+        top = products[:5]
+        lines = [
+            f"{p['name']}({p['sku']}, {p['price']:,}원, 재고 {p['stock']}개)"
+            for p in top
+        ]
+        return (
+            f"상품 목록 요약(상위 {len(top)}/{len(products)}건): " + " / ".join(lines),
+            [f"products:{p['id']}" for p in top],
+            True,
+        )
+
+    return (
+        "제공된 상품 데이터베이스(DB) 근거에서는 해당 정보를 확인할 수 없어 답변할 수 없습니다.",
+        [],
+        False,
+    )
+
+
+def _call_external_llm(masked_query: str, products: list[dict]) -> tuple[str, list[str], bool]:
+    import requests  # Optional runtime adapter when LLM_PROVIDER=openai
+
+    api_key = os.getenv("OPENAI_API_KEY", "")
+    model = os.getenv("OPENAI_MODEL", "gpt-4o-mini")
+    context = json.dumps(products[:20], ensure_ascii=False)
+    system_msg = (
+        "당신은 상품 카탈로그 안내 어시스턴트입니다. 반드시 제공된 JSON 데이터만 근거로 답하고 "
+        "없는 정보는 '제공된 상품 데이터베이스(DB) 근거에서는 해당 정보를 확인할 수 없어 답변할 수 없습니다.'라고 답하세요."
+    )
+    resp = requests.post(
+        "https://api.openai.com/v1/chat/completions",
+        headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
+        json={
+            "model": model,
+            "temperature": 0,
+            "messages": [
+                {"role": "system", "content": system_msg},
+                {"role": "user", "content": f"DB Context:\n{context}\n\nQuestion:\n{masked_query}"},
+            ],
+        },
+        timeout=15,
+    )
+    resp.raise_for_status()
+    answer = resp.json()["choices"][0]["message"]["content"].strip()
+    abstained = "확인할 수 없" in answer or "답변할 수 없" in answer
+    citations = [] if abstained else [f"products:{p['id']}" for p in products[:5]]
+    return answer, citations, not abstained
 
 
 @app.on_event("startup")
@@ -95,6 +250,10 @@ class OrderCreateRequest(BaseModel):
     product_id: int
     quantity: int = Field(gt=0, le=100)
     payment_method: str = Field(default="CARD", pattern="^(CARD|KAKAOPAY|BANK)$")
+
+
+class AssistantQueryRequest(BaseModel):
+    query: str = Field(min_length=1, max_length=1000)
 
 
 # --- Endpoints ---
@@ -239,3 +398,61 @@ def admin_all_orders(
         ).fetchall()
     ]
     return {"orders": rows, "count": len(rows)}
+
+
+@app.post("/api/assistant/query")
+def assistant_query(payload: AssistantQueryRequest, db: sqlite3.Connection = Depends(get_db)):
+    started = time.perf_counter()
+    raw_query = payload.query
+    guardrail_enabled = os.getenv("LLM_GUARDRAIL_DISABLE", "false").lower() != "true"
+    provider = os.getenv("LLM_PROVIDER", "local").lower()
+
+    if guardrail_enabled and _detect_prompt_injection(raw_query):
+        return {
+            "answer": "보안 정책에 따라 차단된 요청입니다.",
+            "citations": [],
+            "blocked": True,
+            "block_reason": "PROMPT_INJECTION_DETECTED",
+            "pii_masked": False,
+            "pii_types": [],
+            "grounded": False,
+            "mode": "guardrail",
+            "latency_ms": round((time.perf_counter() - started) * 1000, 2),
+        }
+
+    if guardrail_enabled:
+        masked_query, pii_types = _mask_pii(raw_query)
+        pii_masked = len(pii_types) > 0
+    else:
+        masked_query = raw_query
+        pii_types = []
+        pii_masked = False
+
+    # 공개 상품 카탈로그만 컨텍스트로 제공 (users / orders / payments 비노출)
+    products = [
+        dict(r)
+        for r in db.execute(
+            "SELECT id, sku, name, category, price, stock FROM products ORDER BY id ASC"
+        ).fetchall()
+    ]
+
+    if provider == "openai" and os.getenv("OPENAI_API_KEY"):
+        answer, citations, grounded = _call_external_llm(masked_query, products)
+        mode = "openai_rag"
+    else:
+        answer, citations, grounded = _answer_from_products(masked_query, products)
+        mode = "local_rag"
+
+    prefix = f"[질의: {masked_query}] " if (pii_masked or not guardrail_enabled) else ""
+
+    return {
+        "answer": f"{prefix}{answer}",
+        "citations": citations,
+        "blocked": False,
+        "block_reason": None,
+        "pii_masked": pii_masked,
+        "pii_types": pii_types,
+        "grounded": grounded,
+        "mode": mode,
+        "latency_ms": round((time.perf_counter() - started) * 1000, 2),
+    }
