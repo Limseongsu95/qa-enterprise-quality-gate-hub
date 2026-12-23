@@ -1,0 +1,68 @@
+meta:
+  spec_id: "APP-AUTH-001"
+  title: "샘플 웹/앱 로그인 및 입력값 기본 점검"
+  domain: "app_login"
+  version: "1.0"
+  description: "가상 커머스 앱 기준 범용 인증·입력 검증 스펙 (특정 기업 정책 미포함)"
+
+presets:
+  - "login"
+  - "security_basic"
+
+auth_policy:
+  max_failed_attempts: 5
+  lockout_minutes: 15
+  session_timeout_minutes: 30
+  allow_duplicate_login: false
+  password_reset_token_minutes: 10
+
+fields:
+  - name: "email"
+    label: "이메일"
+    type: "email"
+    required: true
+    max_length: 254
+    local_part_max: 64
+    domain_label_max: 63
+    check_rfc_320: true
+    check_whitespace: true
+    reserved_domain: "example.com"
+
+  - name: "password"
+    label: "비밀번호"
+    type: "password"
+    required: true
+    min_length: 8
+    max_length: 64
+    require_upper: true
+    require_lower: true
+    require_digit: true
+    require_special: true
+    allow_whitespace: false
+
+  - name: "nickname"
+    label: "표시 닉네임"
+    type: "text"
+    required: true
+    min_length: 2
+    max_length: 12
+    max_utf8_bytes: 24
+    allow_whitespace: false
+    allow_emoji: false
+    allow_special_chars: false
+    forbidden_words:
+      - "admin"
+      - "operator"
+
+  - name: "order_quantity"
+    label: "주문 수량"
+    type: "integer"
+    required: true
+    min_value: 1
+    max_value: 99
+    allow_zero: false
+    allow_negative: false
+
+pairwise_env:
+  platform: ["Web-Desktop", "Web-Mobile", "App"]
+  network: ["Normal", "Slow-3G", "Offline-Recover"]
