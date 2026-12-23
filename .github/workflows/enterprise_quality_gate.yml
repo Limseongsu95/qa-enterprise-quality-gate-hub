@@ -3,8 +3,16 @@ name: Enterprise Quality Gate Pipeline
 on:
   push:
     branches: [ main ]
+    paths-ignore:
+      - 'docs/**'
+      - 'README.md'
+      - '*.pdf'
   pull_request:
     branches: [ main ]
+    paths-ignore:
+      - 'docs/**'
+      - 'README.md'
+      - '*.pdf'
   workflow_dispatch:
 
 jobs:
@@ -17,7 +25,7 @@ jobs:
         with:
           python-version: '3.11'
       - name: Verify Python syntax
-        run: python -m compileall app scripts tests performance
+        run: python -m compileall app scripts tests performance evals
 
   api-contract:
     name: "2A. API Contract & Auth"
@@ -124,11 +132,40 @@ jobs:
           name: report-perf-dq
           path: artifacts/
 
+  llm-eval:
+    name: "2E. LLM Eval & Guardrail"
+    needs: stage-1-bootstrap
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install -r requirements.txt
+      - name: Start server & run LLM Eval / Guardrail suite
+        run: |
+          uvicorn app.main:app --host 127.0.0.1 --port 8000 &
+          SERVER_PID=$!
+          for i in $(seq 1 30); do curl -sf http://127.0.0.1:8000/api/health && break || sleep 1; done
+          mkdir -p artifacts
+          STATUS=0
+          python evals/run_llm_eval.py --base-url http://127.0.0.1:8000 || STATUS=1
+          kill $SERVER_PID || true
+          exit $STATUS
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: report-llm-eval
+          path: artifacts/
+
   stage-3-release-gate:
     name: "3. Release Quality Gate & Dashboard"
-    needs: [ api-contract, security-dast, ui-visual-a11y, perf-and-sql-dq ]
+    needs: [ api-contract, security-dast, ui-visual-a11y, perf-and-sql-dq, llm-eval ]
     if: always()
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -145,6 +182,45 @@ jobs:
           python scripts/generate_unified_report.py || GATE_STATUS=1
           python scripts/notify_formatter.py
           exit $GATE_STATUS
+      - name: Comment Quality Gate Result on PR
+        if: always() && github.event_name == 'pull_request'
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('fs');
+            const marker = '<!-- quality-gate-report -->';
+            const summaryPath = 'artifacts/quality_gate_summary.md';
+            if (!fs.existsSync(summaryPath)) {
+              core.warning('quality_gate_summary.md not found, skipping PR comment.');
+              return;
+            }
+            const body = `${marker}\n${fs.readFileSync(summaryPath, 'utf8')}`;
+            const { owner, repo } = context.repo;
+            const issue_number = context.issue.number;
+            const { data: comments } = await github.rest.issues.listComments({
+              owner,
+              repo,
+              issue_number,
+              per_page: 100,
+            });
+            const existing = comments.find(
+              (c) => c.user.type === 'Bot' && c.body && c.body.includes(marker)
+            );
+            if (existing) {
+              await github.rest.issues.updateComment({
+                owner,
+                repo,
+                comment_id: existing.id,
+                body,
+              });
+            } else {
+              await github.rest.issues.createComment({
+                owner,
+                repo,
+                issue_number,
+                body,
+              });
+            }
       - name: Upload Final Unified Quality Gate Artifacts
         if: always()
         uses: actions/upload-artifact@v4
