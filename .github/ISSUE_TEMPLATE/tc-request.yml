@@ -1,0 +1,79 @@
+name: TC 밑바탕 생성 요청
+description: 프리셋과 경계값 파라미터로 기본 점검 TC 표를 자동 생성합니다 (가상 스펙 전용).
+title: "[TC 요청] "
+labels: ["tc-request"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        > **주의 (Public 저장소):** 이곳에 입력·생성된 내용은 전체 공개됩니다.
+        > 특정 기업의 기획서·내부 정책·실제 데이터는 **절대 입력하지 말고**, 가상 스펙·범용 규칙만 사용하세요.
+
+  - type: dropdown
+    id: preset
+    attributes:
+      label: 기본 프리셋
+      options:
+        - app_login
+        - game_basic
+    validations:
+      required: true
+
+  - type: input
+    id: title
+    attributes:
+      label: 결과 제목
+      placeholder: "비우면 프리셋 기본 제목 사용 (예: 길드명 및 보상 수령 기본 점검)"
+
+  - type: input
+    id: text_label
+    attributes:
+      label: 첫 번째 텍스트 필드명
+      placeholder: "비우면 기본값 (예: 닉네임, 길드명)"
+
+  - type: input
+    id: min_len
+    attributes:
+      label: 최소 글자 수
+      placeholder: "1~10000 정수 (비우면 기본값)"
+
+  - type: input
+    id: max_len
+    attributes:
+      label: 최대 글자 수
+      placeholder: "1~10000 정수 (비우면 기본값)"
+
+  - type: input
+    id: max_utf8_bytes
+    attributes:
+      label: 최대 UTF-8 바이트
+      placeholder: "1~10000 정수 (비우면 기본값)"
+
+  - type: input
+    id: max_qty
+    attributes:
+      label: 수량 최대값
+      placeholder: "1~1000000 정수 (비우면 기본값)"
+
+  - type: input
+    id: max_failed_attempts
+    attributes:
+      label: 로그인 연속 실패 잠금 횟수
+      placeholder: "1~100 정수 (비우면 기본값)"
+
+  - type: dropdown
+    id: allow_emoji
+    attributes:
+      label: 이모지 허용 여부
+      options:
+        - default
+        - "true"
+        - "false"
+
+  - type: dropdown
+    id: include_security
+    attributes:
+      label: 공통 입력 보안(XSS/SQLi 등) TC 포함
+      options:
+        - "true"
+        - "false"
