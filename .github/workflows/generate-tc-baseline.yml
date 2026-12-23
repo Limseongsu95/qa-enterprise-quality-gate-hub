@@ -1,0 +1,177 @@
+name: Generate TC Baseline
+
+on:
+  push:
+    branches: [ main ]
+    paths:
+      - 'specs/**'
+      - 'tc_generator/**'
+      - '.github/workflows/generate-tc-baseline.yml'
+  pull_request:
+    branches: [ main ]
+    paths:
+      - 'specs/**'
+      - 'tc_generator/**'
+      - '.github/workflows/generate-tc-baseline.yml'
+  workflow_dispatch:
+    inputs:
+      preset:
+        description: '기본 프리셋 선택'
+        required: true
+        type: choice
+        default: 'app_login'
+        options:
+          - app_login
+          - game_basic
+      title:
+        description: '결과 제목 (비우면 프리셋 기본 제목)'
+        required: false
+        type: string
+        default: ''
+      text_label:
+        description: '첫 번째 텍스트 필드명 (예: 닉네임, 길드명)'
+        required: false
+        type: string
+        default: ''
+      min_len:
+        description: '텍스트 최소 글자 수 (1 이상 정수, 비우면 기본값)'
+        required: false
+        type: string
+        default: ''
+      max_len:
+        description: '텍스트 최대 글자 수 (1 이상 정수, 비우면 기본값)'
+        required: false
+        type: string
+        default: ''
+      max_utf8_bytes:
+        description: '텍스트 최대 UTF-8 바이트 (1 이상 정수, 비우면 기본값)'
+        required: false
+        type: string
+        default: ''
+      max_qty:
+        description: '수량 최대값 (1 이상 정수, 비우면 기본값)'
+        required: false
+        type: string
+        default: ''
+      max_failed_attempts:
+        description: '로그인 연속 실패 잠금 횟수 (1 이상 정수, 비우면 기본값)'
+        required: false
+        type: string
+        default: ''
+      allow_emoji:
+        description: '이모지 허용 여부 (default=프리셋 기본값)'
+        required: false
+        type: choice
+        default: 'default'
+        options:
+          - default
+          - 'true'
+          - 'false'
+      include_security:
+        description: '공통 입력 보안(XSS/SQLi 등) TC 포함'
+        required: false
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+jobs:
+  generate-tc:
+    name: "Generate Baseline TC (CSV / MD / JSON)"
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install PyYAML
+        run: pip install pyyaml
+
+      - name: Generate TC from specs (push / pull_request)
+        if: github.event_name != 'workflow_dispatch'
+        run: |
+          shopt -s nullglob
+          mkdir -p artifacts/tc_output
+          COUNT=0
+          for spec in specs/*.yaml specs/*.yml; do
+            base="$(basename "$spec")"
+            if [[ "$base" == local_* ]]; then
+              echo "Skipping local spec: $spec"
+              continue
+            fi
+            name="${base%.*}"
+            python tc_generator/generator.py \
+              --spec "$spec" \
+              --output-dir artifacts/tc_output \
+              --github-summary "artifacts/summary_${name}.md"
+            if [ -f "artifacts/summary_${name}.md" ]; then
+              cat "artifacts/summary_${name}.md" >> "$GITHUB_STEP_SUMMARY"
+              printf '\n---\n\n' >> "$GITHUB_STEP_SUMMARY"
+            fi
+            COUNT=$((COUNT + 1))
+          done
+          if [ "$COUNT" -eq 0 ]; then
+            echo "### 실행 가능한 공개 스펙 YAML이 없습니다." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Generate TC from workflow inputs (workflow_dispatch)
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          INPUT_PRESET: ${{ inputs.preset }}
+          INPUT_TITLE: ${{ inputs.title }}
+          INPUT_TEXT_LABEL: ${{ inputs.text_label }}
+          INPUT_MIN_LEN: ${{ inputs.min_len }}
+          INPUT_MAX_LEN: ${{ inputs.max_len }}
+          INPUT_MAX_UTF8_BYTES: ${{ inputs.max_utf8_bytes }}
+          INPUT_MAX_QTY: ${{ inputs.max_qty }}
+          INPUT_MAX_FAILED_ATTEMPTS: ${{ inputs.max_failed_attempts }}
+          INPUT_ALLOW_EMOJI: ${{ inputs.allow_emoji }}
+          INPUT_INCLUDE_SECURITY: ${{ inputs.include_security }}
+        run: |
+          mkdir -p artifacts/tc_output
+          ARGS=(
+            --preset "$INPUT_PRESET"
+            --output-dir artifacts/tc_output
+            --github-summary artifacts/tc_summary.md
+            --include-security "$INPUT_INCLUDE_SECURITY"
+          )
+
+          add_int_arg() {
+            local flag="$1"
+            local val="${2//[[:space:]]/}"
+            if [ -n "$val" ]; then
+              if [[ ! "$val" =~ ^[1-9][0-9]*$ ]]; then
+                echo "::error::$flag 값은 1 이상의 정수여야 합니다: '$2'"
+                exit 1
+              fi
+              ARGS+=("$flag" "$val")
+            fi
+          }
+
+          if [ -n "$INPUT_TITLE" ]; then
+            ARGS+=(--title "$INPUT_TITLE")
+          fi
+          if [ -n "$INPUT_TEXT_LABEL" ]; then
+            ARGS+=(--text-label "$INPUT_TEXT_LABEL")
+          fi
+          add_int_arg "--min-len" "$INPUT_MIN_LEN"
+          add_int_arg "--max-len" "$INPUT_MAX_LEN"
+          add_int_arg "--max-utf8-bytes" "$INPUT_MAX_UTF8_BYTES"
+          add_int_arg "--max-qty" "$INPUT_MAX_QTY"
+          add_int_arg "--max-failed-attempts" "$INPUT_MAX_FAILED_ATTEMPTS"
+          if [ "$INPUT_ALLOW_EMOJI" = "true" ] || [ "$INPUT_ALLOW_EMOJI" = "false" ]; then
+            ARGS+=(--allow-emoji "$INPUT_ALLOW_EMOJI")
+          fi
+
+          python tc_generator/generator.py "${ARGS[@]}"
+          cat artifacts/tc_summary.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload TC Artifacts (CSV / MD / JSON)
+        if: always() && hashFiles('artifacts/tc_output/*') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: tc-baseline-outputs
+          path: artifacts/tc_output/
