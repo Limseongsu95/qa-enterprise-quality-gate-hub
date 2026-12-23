@@ -691,17 +691,20 @@ def render_markdown(meta: dict[str, Any], cases: list[TestCase], truncate_for_gi
         f"- **생성 시각:** `{now_str}` (결정론적 규칙 엔진, 외부 LLM 호출 없음)",
         f"- **기법별 분포:** {tech_line}",
         f"- **우선순위별 분포:** {prio_line}",
+        "- **표기 안내:** `␣`는 공백 시각화(CSV/JSON 원본에는 실제 공백 저장) · `\\u200b`는 Zero-width 공백 · `\\x00`은 널 바이트",
+        "",
         "",
         "| TC_ID | 분류 | 세부 항목 | 기법 | 우선순위 | 사전조건 | 테스트 데이터(복붙용) | 기대결과 |",
         "| :--- | :--- | :--- | :---: | :---: | :--- | :--- | :--- |",
     ]
 
     truncated = False
+    max_disp = 48 if truncate_for_github else None
     for c in cases:
         row = (
             f"| `{c.tc_id}` | {md_text(c.category)} | {md_text(c.subcategory)} "
             f"| `{c.technique}` | `{c.priority}` | {md_text(c.precondition)} "
-            f"| {md_code(c.test_data)} | {md_text(c.expected_result)} |"
+            f"| {md_code(c.test_data, max_display_len=max_disp)} | {md_text(c.expected_result)} |"
         )
         if truncate_for_github and sum(len(x) + 1 for x in lines) + len(row) > GITHUB_MD_CHAR_LIMIT:
             truncated = True
