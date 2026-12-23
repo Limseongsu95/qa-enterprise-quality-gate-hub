@@ -7,12 +7,22 @@ on:
       - 'docs/**'
       - 'README.md'
       - '*.pdf'
+      - '.gitignore'
+      - 'specs/**'
+      - 'tc_generator/**'
+      - '.github/ISSUE_TEMPLATE/**'
+      - '.github/workflows/generate-tc-baseline.yml'
   pull_request:
     branches: [ main ]
     paths-ignore:
       - 'docs/**'
       - 'README.md'
       - '*.pdf'
+      - '.gitignore'
+      - 'specs/**'
+      - 'tc_generator/**'
+      - '.github/ISSUE_TEMPLATE/**'
+      - '.github/workflows/generate-tc-baseline.yml'
   workflow_dispatch:
 
 jobs:
@@ -223,7 +233,7 @@ jobs:
             }
       - name: Upload Final Unified Quality Gate Artifacts
         if: always()
-        uses: actions/upload-artifact@v4 
+        uses: actions/upload-artifact@v4
         with:
           name: quality-gate-all-artifacts
           path: artifacts/
