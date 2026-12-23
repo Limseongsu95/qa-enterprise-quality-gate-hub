@@ -1,0 +1,12 @@
+.git
+.github
+__pycache__
+*.pyc
+.venv
+venv
+artifacts
+docs
+tests/visual_baselines
+*.db
+.env
+*.pdf
