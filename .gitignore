@@ -1,0 +1,10 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# TC Generator 로컬 전용 (실무 스펙 / 산출물 커밋 차단)
+specs/local_*.yaml
+specs/local_*.yml
+tc_output/
